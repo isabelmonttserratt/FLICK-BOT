@@ -36,15 +36,34 @@ PRODUCTS = {
 # EMBEDS
 # ==========================================
 
-def create_panel() -> discord.Embed:
+def create_panel():
+
     embed = discord.Embed(
         title="FLICK — OFFICIAL STORE",
-        description="Escolha um dos planos abaixo para abrir seu ticket de compra.",
-        color=COLOR,
+        description=(
+            "**COMPETITIVE EDITION**\n\n"
+            "🇧🇷 **SELECIONE SEU PRODUTO**\n"
+            "Escolha uma das opções abaixo para iniciar "
+            "seu atendimento de compra.\n\n"
+            "🇺🇸 **SELECT YOUR PRODUCT**\n"
+            "Choose one of the options below to start "
+            "your purchase ticket.\n\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            "**FLICK EXCLUSIVE**\n"
+            "`R$ 150,00` • Bypass incluso\n\n"
+            "**FLICK ESSENTIAL**\n"
+            "`R$ 49,90` • Bypass incluso\n\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "*FLICK © 2026 • OFFICIAL STORE*"
+        ),
+        color=COLOR
     )
-    embed.set_footer(text="FLICK • Secure Purchase System")
-    return embed
 
+    embed.set_footer(
+        text="FLICK • Secure Purchase System"
+    )
+
+    return embed
 
 # ==========================================
 # NUMERAÇÃO DAS VENDAS
@@ -142,18 +161,33 @@ class PurchaseView(discord.ui.View):
         embed = discord.Embed(
             title=f"FLICK — {product['name']}",
             description=(
-                f"Preço: **{product['price']}** ({product['english_price']})\n\n"
-                "Aguarde o atendimento da equipe neste ticket."
+                f"Welcome, {member.mention}.\n\n"
+                f"**Product:** {product['name']}\n"
+                f"**Price:** {product['price']}\n"
+                f"**Sale ID:** `#{number:04d}`\n\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "🇧🇷 **ATENDIMENTO**\n"
+                "Nossa equipe irá atender você neste canal. "
+                "Aguarde as instruções para continuar.\n\n"
+                "🇺🇸 **SUPPORT**\n"
+                "Our staff will assist you in this channel. "
+                "Please wait for further instructions."
             ),
-            color=COLOR,
+            color=COLOR
         )
-        embed.set_footer(text=f"FLICK © 2026 • SALE #{number:04d}")
 
-        await ticket.send(content=member.mention, embed=embed)
+        embed.set_footer(
+            text=f"FLICK © 2026 • SALE #{number:04d}"
+        )
+
+        await ticket.send(
+            content=member.mention,
+            embed=embed
+        )
 
         await interaction.followup.send(
             f"Seu ticket foi criado: {ticket.mention}",
-            ephemeral=True,
+            ephemeral=True
         )
 
     @discord.ui.select(
