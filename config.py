@@ -73,7 +73,7 @@ support_channels = {
     },
     "essential": {
         "label": "Suporte Essential",
-        "channel_id": 1585779276953821214,
+        "channel_id": 1585779324269891594,
         "category_id": 1586345937679425547,
         "product_id": "essential",
         "title": "FLICK — SUPORTE ESSENTIAL",

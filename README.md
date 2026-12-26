@@ -50,7 +50,7 @@ Para testar localmente, copie `.env.example` para `.env` e preencha os valores. 
 
 ## 4. Uso
 
-- **Painéis**: ao ligar, o bot apaga todas as mensagens e reenvia os painéis nos canais configurados: vendas (`PANEL_CHANNEL_ID`), suporte geral (`1585775179232182416`), suporte Exclusive (`1585779314530451586`) e suporte Essential (`1585779276953821214`).
+- **Painéis**: ao ligar, o bot apaga todas as mensagens e reenvia os painéis nos canais configurados: vendas (`PANEL_CHANNEL_ID`), suporte geral (`1585775179232182416`), suporte Exclusive (`1585779314530451586`) e suporte Essential (`1585779324269891594`).
 - **Vendas**: o cliente escolhe o plano no menu e um ticket privado é aberto automaticamente, com um ticket de compra por cliente.
 - **Suporte**: o botão **Abrir ticket** abre um ticket privado. O suporte geral abre na categoria `1586346392639635506` com nome `suporte-0001`; Exclusive e Essential abrem na categoria `1586345937679425547` com nomes `exclusive-0001` e `essential-0002` (numeração compartilhada na categoria). É permitido um ticket por cliente para cada suporte: geral, Exclusive e Essential.
 - **Tickets**: qualquer pessoa com acesso ao ticket pode clicar em **Fechar ticket** e confirmar. O histórico é salvo em transcript no canal de logs (se configurado), o cliente recebe um aviso na DM e o canal é excluído.
