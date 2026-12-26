@@ -1,6 +1,10 @@
 import os
 import re
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 def read_integer(name: str, default: int = 0) -> int:
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -48,6 +52,33 @@ fallback_product = {
     "name": "FLICK",
     "price": "—",
     "english_price": "",
+}
+
+support_channels = {
+    "general": {
+        "label": "Suporte geral",
+        "channel_id": 1585775179232182416,
+        "category_id": 1586346392639635506,
+        "product_id": "",
+        "title": "FLICK — SUPORTE",
+        "description": "Precisa de ajuda? Abra um ticket de suporte e fale com a nossa equipe.",
+    },
+    "exclusive": {
+        "label": "Suporte Exclusive",
+        "channel_id": 1585779314530451586,
+        "category_id": 1586345937679425547,
+        "product_id": "exclusive",
+        "title": "FLICK — SUPORTE EXCLUSIVE",
+        "description": "Atendimento de suporte para clientes do plano FLICK EXCLUSIVE. Abra um ticket para falar com a nossa equipe.",
+    },
+    "essential": {
+        "label": "Suporte Essential",
+        "channel_id": 1585779276953821214,
+        "category_id": 1586345937679425547,
+        "product_id": "essential",
+        "title": "FLICK — SUPORTE ESSENTIAL",
+        "description": "Atendimento de suporte para clientes do plano FLICK ESSENTIAL. Abra um ticket para falar com a nossa equipe.",
+    },
 }
 
 sale_name_pattern = re.compile(r"(exclusive|essential)-(\d+)")

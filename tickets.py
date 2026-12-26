@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 import discord
 
-from config import log_channel_id, panel_channel_id, products, resolve_product, sale_name_pattern, staff_role_id, ticket_category_id
-from embeds import notice_embed, product_options, store_panel_embed, ticket_closed_dm_embed, ticket_closed_log_embed, ticket_embed, ticket_opened_log_embed
+from config import log_channel_id, panel_channel_id, products, sale_name_pattern, staff_role_id, support_channels, ticket_category_id
+from embeds import notice_embed, product_options, store_panel_embed, support_panel_embed, ticket_closed_dm_embed, ticket_closed_log_embed, ticket_display_name, ticket_embed, ticket_opened_log_embed
 
 if TYPE_CHECKING:
     from main import c_flick_bot
@@ -23,6 +23,7 @@ class ticket_info_t:
     buyer_id: int
     product_id: str = ""
     number: int = 0
+    kind: str = "purchase"
     status: str = "open"
     claimed_by_id: int = 0
     message_id: int = 0
@@ -62,11 +63,15 @@ def extract_ticket_info(channel: discord.TextChannel) -> ticket_info_t | None:
     buyer_id = payload.get("buyer")
     if not isinstance(buyer_id, int):
         return None
+    kind = payload.get("kind", "purchase")
+    if kind not in ("purchase", "support"):
+        return None
     try:
         return ticket_info_t(
             buyer_id=buyer_id,
             product_id=str(payload.get("product", "")),
             number=int(payload.get("number", 0)),
+            kind=kind,
             status=str(payload.get("status", "open")),
             claimed_by_id=int(payload.get("claimed_by", 0)),
             message_id=int(payload.get("message", 0)),
@@ -79,31 +84,55 @@ def build_ticket_topic(info: ticket_info_t) -> str:
         "buyer": info.buyer_id,
         "product": info.product_id,
         "number": info.number,
+        "kind": info.kind,
         "status": info.status,
         "claimed_by": info.claimed_by_id,
         "message": info.message_id,
     }
     return ticket_topic_prefix + json.dumps(payload, separators=(",", ":"))
 
+def build_ticket_name(info: ticket_info_t) -> str:
+    prefix = info.product_id if info.product_id else "suporte"
+    return f"{prefix}-{info.number:04d}"
+
 class c_ticket_manager:
     def __init__(self, bot: c_flick_bot) -> None:
         self.bot = bot
         self.lock = asyncio.Lock()
-        self.sale_ceiling = 0
+        self.category_ceiling: dict[int, int] = {}
         self.purchase_view: c_purchase_view | None = None
         self.ticket_view: c_ticket_control_view | None = None
+        self.support_views: dict[str, c_support_panel_view] = {}
 
     def setup_views(self) -> None:
         self.purchase_view = c_purchase_view(self)
         self.ticket_view = c_ticket_control_view(self)
         self.bot.add_view(self.purchase_view)
         self.bot.add_view(self.ticket_view)
+        for scope in support_channels:
+            view = c_support_panel_view(self, scope)
+            self.support_views[scope] = view
+            self.bot.add_view(view)
 
-    def resolve_category(self, guild: discord.Guild) -> discord.CategoryChannel:
+    def resolve_sales_category(self, guild: discord.Guild) -> discord.CategoryChannel:
         category = guild.get_channel(ticket_category_id)
         if not isinstance(category, discord.CategoryChannel):
             raise c_ticket_error("Categoria de tickets não encontrada. Verifique TICKET_CATEGORY_ID.")
         return category
+
+    def resolve_support_category(self, guild: discord.Guild, scope: str) -> discord.CategoryChannel:
+        settings = support_channels.get(scope)
+        if settings is None:
+            raise c_ticket_error("Tipo de suporte inválido.")
+        category = guild.get_channel(settings["category_id"])
+        if not isinstance(category, discord.CategoryChannel):
+            raise c_ticket_error("Categoria de suporte não encontrada.")
+        return category
+
+    def resolve_ticket_category(self, guild: discord.Guild, kind: str, product_id: str) -> discord.CategoryChannel:
+        if kind == "purchase":
+            return self.resolve_sales_category(guild)
+        return self.resolve_support_category(guild, product_id or "general")
 
     def resolve_staff_role(self, guild: discord.Guild) -> discord.Role | None:
         if not staff_role_id:
@@ -127,11 +156,32 @@ class c_ticket_manager:
         tickets.sort(key=lambda entry: entry[1].number)
         return tickets
 
-    def find_user_ticket(self, category: discord.CategoryChannel, user_id: int) -> discord.TextChannel | None:
+    def ticket_category_ids(self) -> list[int]:
+        category_ids = [ticket_category_id]
+        for settings in support_channels.values():
+            category_id = settings["category_id"]
+            if category_id not in category_ids:
+                category_ids.append(category_id)
+        return category_ids
+
+    def all_open_tickets(self, guild: discord.Guild) -> list[tuple[discord.TextChannel, ticket_info_t]]:
+        tickets = []
+        for category_id in self.ticket_category_ids():
+            category = guild.get_channel(category_id)
+            if not isinstance(category, discord.CategoryChannel):
+                continue
+            tickets.extend(self.open_tickets(category))
+        tickets.sort(key=lambda entry: (entry[1].kind, entry[1].product_id, entry[1].number))
+        return tickets
+
+    def find_user_ticket(self, category: discord.CategoryChannel, user_id: int, kind: str, product_id: str) -> discord.TextChannel | None:
         for channel in category.text_channels:
             info = extract_ticket_info(channel)
-            if info is not None and info.buyer_id == user_id:
-                return channel
+            if info is None or info.buyer_id != user_id or info.kind != kind:
+                continue
+            if kind == "support" and info.product_id != product_id:
+                continue
+            return channel
         return None
 
     def require_text_channel(self, channel: object) -> discord.TextChannel:
@@ -145,9 +195,9 @@ class c_ticket_manager:
             raise c_ticket_error("Este canal não é um ticket FLICK.")
         return info
 
-    def next_sale_number(self, category: discord.CategoryChannel) -> int:
+    def next_ticket_number(self, category: discord.CategoryChannel) -> int:
         numbers = [info.number for _, info in self.open_tickets(category) if info.number > 0]
-        return max(max(numbers, default=0), self.sale_ceiling) + 1
+        return max(max(numbers, default=0), self.category_ceiling.get(category.id, 0)) + 1
 
     def build_overwrites(self, guild: discord.Guild, member: discord.Member) -> dict[discord.abc.Snowflake, discord.PermissionOverwrite]:
         overwrites = {
@@ -160,23 +210,27 @@ class c_ticket_manager:
             overwrites[staff_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True, embed_links=True, manage_messages=True)
         return overwrites
 
-    async def open_ticket(self, guild: discord.Guild, member: discord.Member, product_id: str) -> tuple[discord.TextChannel, ticket_info_t]:
-        if product_id not in products:
+    async def open_ticket(self, guild: discord.Guild, member: discord.Member, product_id: str, kind: str = "purchase") -> tuple[discord.TextChannel, ticket_info_t]:
+        if kind not in ("purchase", "support"):
+            raise c_ticket_error("Tipo de ticket inválido.")
+        if kind == "purchase" and product_id not in products:
             raise c_ticket_error("Plano inválido. Selecione uma opção do painel.")
-        category = self.resolve_category(guild)
+        if kind == "support" and product_id and product_id not in products:
+            raise c_ticket_error("Plano de suporte inválido.")
+        category = self.resolve_ticket_category(guild, kind, product_id)
         async with self.lock:
-            existing = self.find_user_ticket(category, member.id)
+            existing = self.find_user_ticket(category, member.id, kind, product_id)
             if existing is not None:
                 raise c_ticket_error(f"Você já possui um ticket aberto: {existing.mention}")
-            number = self.next_sale_number(category)
-            info = ticket_info_t(buyer_id=member.id, product_id=product_id, number=number)
+            number = self.next_ticket_number(category)
+            info = ticket_info_t(buyer_id=member.id, product_id=product_id, number=number, kind=kind)
             try:
-                channel = await guild.create_text_channel(name=f"{product_id}-{number:04d}", category=category, overwrites=self.build_overwrites(guild, member), topic=build_ticket_topic(info))
+                channel = await guild.create_text_channel(name=build_ticket_name(info), category=category, overwrites=self.build_overwrites(guild, member), topic=build_ticket_topic(info))
             except discord.Forbidden as error:
                 raise c_ticket_error("Não tenho permissão para criar canais. Verifique as permissões do bot.") from error
             except discord.HTTPException as error:
                 raise c_ticket_error("Não foi possível criar o canal do ticket. Tente novamente.") from error
-            self.sale_ceiling = number
+            self.category_ceiling[category.id] = number
             staff_role = self.resolve_staff_role(guild)
             mentions = member.mention if staff_role is None else f"{member.mention} {staff_role.mention}"
             try:
@@ -264,17 +318,17 @@ class c_ticket_manager:
             return None
 
     async def build_transcript(self, channel: discord.TextChannel, info: ticket_info_t, actor: discord.Member, buyer: discord.Member | discord.User | None) -> str:
-        product = resolve_product(info.product_id)
         buyer_label = f"{buyer} ({info.buyer_id})" if buyer is not None else str(info.buyer_id)
         claimed_label = str(info.claimed_by_id) if info.claimed_by_id else "Não assumido"
         closed_at = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M:%S UTC")
         order = f"#{info.number:04d}" if info.number else "—"
+        type_line = f"Tipo: {ticket_display_name(info)}" if info.kind == "support" else f"Plano: {ticket_display_name(info)}"
         lines = [
             "FLICK - TRANSCRIPT DE ATENDIMENTO",
             "=" * 40,
             f"Ticket: #{channel.name}",
             f"Pedido: {order}",
-            f"Plano: {product['name']}",
+            type_line,
             f"Cliente: {buyer_label}",
             f"Assumido por: {claimed_label}",
             f"Fechado por: {actor} ({actor.id})",
@@ -303,39 +357,69 @@ class c_ticket_manager:
         except discord.HTTPException:
             pass
 
-    async def publish_panel(self, guild: discord.Guild) -> discord.TextChannel:
-        channel = guild.get_channel(panel_channel_id)
-        if not isinstance(channel, discord.TextChannel):
-            raise c_ticket_error("Canal do painel não encontrado. Verifique PANEL_CHANNEL_ID.")
-        try:
-            await channel.purge(limit=None)
-            await channel.send(embed=store_panel_embed(), view=self.purchase_view)
-        except discord.Forbidden as error:
-            raise c_ticket_error("Não tenho permissão para publicar o painel. Verifique as permissões do bot no canal.") from error
-        except discord.HTTPException as error:
-            raise c_ticket_error("Não foi possível publicar o painel. Tente novamente.") from error
-        return channel
+    def panel_targets(self) -> list[tuple[str, int, discord.Embed, discord.ui.View | None]]:
+        targets = [("Vendas", panel_channel_id, store_panel_embed(), self.purchase_view)]
+        for scope, settings in support_channels.items():
+            targets.append((settings["label"], settings["channel_id"], support_panel_embed(scope), self.support_views.get(scope)))
+        return targets
+
+    async def publish_all_panels(self, guild: discord.Guild) -> tuple[list[tuple[str, discord.TextChannel]], list[tuple[str, str]]]:
+        published = []
+        failures = []
+        for label, channel_id, embed, view in self.panel_targets():
+            channel = guild.get_channel(channel_id)
+            if not isinstance(channel, discord.TextChannel):
+                failures.append((label, f"canal {channel_id} não encontrado"))
+                continue
+            if view is None:
+                failures.append((label, "view do painel não registrada"))
+                continue
+            try:
+                await channel.purge(limit=None)
+                await channel.send(embed=embed, view=view)
+            except discord.Forbidden:
+                failures.append((label, f"sem permissão no canal {channel.mention}"))
+                continue
+            except discord.HTTPException as error:
+                failures.append((label, f"erro do Discord: {error}"))
+                continue
+            published.append((label, channel))
+        return published, failures
+
+async def open_ticket_interaction(manager: c_ticket_manager, interaction: discord.Interaction, product_id: str, kind: str) -> None:
+    await interaction.response.defer(ephemeral=True)
+    if interaction.guild is None or not isinstance(interaction.user, discord.Member):
+        await interaction.followup.send(embed=notice_embed("error", "Servidor necessário", "Este atendimento só está disponível dentro do servidor."), ephemeral=True)
+        return
+    try:
+        ticket, info = await manager.open_ticket(interaction.guild, interaction.user, product_id, kind)
+    except c_ticket_error as error:
+        await interaction.followup.send(embed=notice_embed("warning", "Atenção", str(error)), ephemeral=True)
+        return
+    prefix = "Seu ticket de suporte" if info.kind == "support" else "Seu atendimento"
+    await interaction.followup.send(embed=notice_embed("success", "Ticket aberto", f"{prefix} **#{info.number:04d}** foi criado: {ticket.mention}"), ephemeral=True)
 
 class c_purchase_view(discord.ui.View):
     def __init__(self, manager: c_ticket_manager) -> None:
         super().__init__(timeout=None)
         self.manager = manager
 
-    async def open_ticket(self, interaction: discord.Interaction, product_id: str) -> None:
-        await interaction.response.defer(ephemeral=True)
-        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.followup.send(embed=notice_embed("error", "Servidor necessário", "Este atendimento só está disponível dentro do servidor."), ephemeral=True)
-            return
-        try:
-            ticket, info = await self.manager.open_ticket(interaction.guild, interaction.user, product_id)
-        except c_ticket_error as error:
-            await interaction.followup.send(embed=notice_embed("warning", "Atenção", str(error)), ephemeral=True)
-            return
-        await interaction.followup.send(embed=notice_embed("success", "Ticket aberto", f"Seu atendimento **#{info.number:04d}** foi criado: {ticket.mention}"), ephemeral=True)
-
     @discord.ui.select(placeholder="Escolha seu plano...", custom_id="flick:plans", min_values=1, max_values=1, options=product_options())
     async def plan_select(self, interaction: discord.Interaction, select: discord.ui.Select) -> None:
-        await self.open_ticket(interaction, select.values[0])
+        await open_ticket_interaction(self.manager, interaction, select.values[0], "purchase")
+
+class c_support_panel_view(discord.ui.View):
+    def __init__(self, manager: c_ticket_manager, scope: str) -> None:
+        super().__init__(timeout=None)
+        self.manager = manager
+        self.scope = scope
+        button = discord.ui.Button(label="Abrir ticket", style=discord.ButtonStyle.primary, custom_id=f"flick:support:{scope}")
+        button.callback = self.open_support_ticket
+        self.add_item(button)
+
+    async def open_support_ticket(self, interaction: discord.Interaction) -> None:
+        product_id = support_channels[self.scope]["product_id"]
+        await open_ticket_interaction(self.manager, interaction, product_id, "support")
 
 class c_ticket_control_view(discord.ui.View):
     def __init__(self, manager: c_ticket_manager) -> None:

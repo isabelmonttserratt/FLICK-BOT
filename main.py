@@ -6,8 +6,8 @@ import discord
 from discord.ext import commands
 
 from commands import c_flick_commands
-from config import message_content_intent, panel_channel_id, token
-from tickets import c_ticket_error, c_ticket_manager
+from config import message_content_intent, token
+from tickets import c_ticket_manager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("flick")
@@ -44,19 +44,16 @@ class c_flick_bot(commands.Bot):
             logger.info("Comandos sincronizados em %s", guild.name)
 
     async def publish_panels(self) -> None:
-        published = 0
+        published_total = 0
         for guild in self.guilds:
-            if guild.get_channel(panel_channel_id) is None:
-                continue
-            try:
-                channel = await self.tickets.publish_panel(guild)
-            except c_ticket_error as error:
-                logger.warning("Falha ao publicar o painel em %s: %s", guild.name, error)
-                continue
-            logger.info("Painel de vendas publicado em #%s (%s)", channel.name, guild.name)
-            published += 1
-        if published == 0:
-            logger.warning("Canal do painel não encontrado. Verifique PANEL_CHANNEL_ID.")
+            published, failures = await self.tickets.publish_all_panels(guild)
+            for label, channel in published:
+                logger.info("Painel de %s publicado em #%s (%s)", label, channel.name, guild.name)
+            for label, message in failures:
+                logger.warning("Falha ao publicar o painel de %s em %s: %s", label, guild.name, message)
+            published_total += len(published)
+        if published_total == 0:
+            logger.warning("Nenhum painel foi publicado. Verifique os canais e as permissões do bot.")
 
 def main() -> None:
     if not token:

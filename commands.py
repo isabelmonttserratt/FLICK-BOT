@@ -40,15 +40,19 @@ class c_flick_commands(commands.Cog):
             return
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @app_commands.command(name="painel", description="Republica o painel de vendas no canal configurado.")
+    @app_commands.command(name="painel", description="Republica os painéis de vendas e suporte nos canais configurados.")
     @app_commands.guild_only()
     @staff_only()
     async def panel_command(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         if interaction.guild is None:
             raise c_ticket_error("Este comando só funciona em servidores.")
-        channel = await self.manager.publish_panel(interaction.guild)
-        await interaction.followup.send(embed=notice_embed("success", "Painel publicado", f"O painel de vendas foi republicado em {channel.mention}."), ephemeral=True)
+        published, failures = await self.manager.publish_all_panels(interaction.guild)
+        lines = [f"{label}: {channel.mention}" for label, channel in published]
+        lines.extend(f"{label}: {message}" for label, message in failures)
+        kind = "success" if not failures else "warning"
+        title = "Painéis republicados" if published else "Nenhum painel publicado"
+        await interaction.followup.send(embed=notice_embed(kind, title, "\n".join(lines)), ephemeral=True)
 
     @app_commands.command(name="tickets", description="Lista os tickets abertos no servidor.")
     @app_commands.guild_only()
@@ -56,6 +60,5 @@ class c_flick_commands(commands.Cog):
     async def tickets_command(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             raise c_ticket_error("Este comando só funciona em servidores.")
-        category = self.manager.resolve_category(interaction.guild)
-        entries = self.manager.open_tickets(category)
+        entries = self.manager.all_open_tickets(interaction.guild)
         await interaction.response.send_message(embed=tickets_overview_embed(entries), ephemeral=True)
